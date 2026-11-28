@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__
+from .. import __version__, analytics
 from ..autostart import set_enabled as set_autostart
 from ..config import save_settings
 from ..rollup import rebuild_all, recompute_minutes
@@ -25,6 +25,7 @@ from ..tariff import TariffEngine
 from . import icons
 from .analysis import AnalysisPage
 from .context import AppContext
+from .history import HistoryPage
 from .overview import OverviewPage
 from .settings import SettingsPage
 
@@ -96,7 +97,7 @@ class MainWindow(QWidget):
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self._nav_buttons: list[QPushButton] = []
-        for index, label in enumerate(("概览", "分析", "设置")):
+        for index, label in enumerate(("概览", "分析", "记录", "设置")):
             button = QPushButton(f"  {label}")
             button.setObjectName("Nav")
             button.setCheckable(True)
@@ -121,10 +122,13 @@ class MainWindow(QWidget):
         self.stack = QStackedWidget()
         self.overview = OverviewPage(self.ctx)
         self.analysis = AnalysisPage(self.ctx)
+        self.history = HistoryPage(self.ctx)
         self.settings = SettingsPage(self.ctx, self.apply_settings)
         self.stack.addWidget(self.overview)
         self.stack.addWidget(self.analysis)
+        self.stack.addWidget(self.history)
         self.stack.addWidget(self.settings)
+        self.stack.currentChanged.connect(self._on_page_changed)
         root.addWidget(self.stack, 1)
 
     # -------------------------------------------------------------- runtime
@@ -166,12 +170,16 @@ class MainWindow(QWidget):
             # just the tariff, so a calibration or efficiency fix is retroactive.
             recompute_minutes(self.ctx.store, settings.hardware)
         rebuild_all(self.ctx.store, self.ctx.engine, settings.hardware)
+        analytics.clear_cache()
         self.refresh_all()
 
     def refresh_all(self) -> None:
         self.overview.refresh()
-        if self.stack.currentIndex() == 1:
+        index = self.stack.currentIndex()
+        if index == 1:
             self.analysis.refresh()
+        elif index == 2:
+            self.history.refresh()
         days = len(self.ctx.store.all_days())
         self.side_status.setText(
             f"已记录 {days} 天\n今日 {datetime.now():%H:%M} 更新"
@@ -181,3 +189,10 @@ class MainWindow(QWidget):
 
     def on_tick(self, state: dict) -> None:
         self.overview.on_live(state)
+
+    def _on_page_changed(self, index: int) -> None:
+        """Pages that are not live need a refresh when they become visible."""
+        if index == 1:
+            self.analysis.refresh()
+        elif index == 2:
+            self.history.refresh()

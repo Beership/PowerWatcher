@@ -182,6 +182,21 @@ QCheckBox::indicator:checked {{
 #Mono {{ font-family: "Cascadia Mono", "Consolas"; }}
 
 QScrollArea {{ border: none; background: transparent; }}
+
+QListWidget {{
+    background: transparent;
+    border: none;
+    outline: 0;
+}}
+QListWidget::item {{
+    border-radius: 8px;
+    margin: 1px 0;
+}}
+QListWidget::item:hover {{ background: {CARD_ALT}; }}
+QListWidget::item:selected {{
+    background: rgba(255,176,46,0.12);
+    border: 1px solid rgba(255,176,46,0.30);
+}}
 QScrollBar:vertical {{
     background: transparent; width: 9px; margin: 2px;
 }}

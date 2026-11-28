@@ -144,8 +144,9 @@ def shot(name: str, index: int, scroll: float | None = None) -> None:
 
 shot("overview", 0)
 shot("analysis", 1)
-shot("settings-top", 2, 0.0)
-shot("settings-tariff", 2, 0.45)
-shot("settings-bottom", 2, 1.0)
+shot("history", 2)
+shot("settings-top", 3, 0.0)
+shot("settings-tariff", 3, 0.45)
+shot("settings-bottom", 3, 1.0)
 
 print("days:", len(store.all_days()))

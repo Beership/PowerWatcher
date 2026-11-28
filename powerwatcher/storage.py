@@ -98,36 +98,96 @@ def day_start_ts(day: str) -> int:
 class Store:
     """Thread-safe wrapper. The sampler writes, the UI reads."""
 
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, backups: bool = True) -> None:
         self.path = path or db_path()
         self._lock = threading.RLock()
+        existed = self.path.exists() and self.path.stat().st_size > 0
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA)
+            if backups and existed:
+                # Safety net: never apply a schema change without a copy, and
+                # keep one snapshot per day so a bad edit is recoverable.
+                if self._pending_columns():
+                    self.snapshot("before-migration")
+                self._daily_snapshot()
             self._migrate()
             self._conn.commit()
 
-    def _migrate(self) -> None:
-        """Add columns introduced after a database was first created."""
+    # ------------------------------------------------------------ backups
+    def _pending_columns(self) -> list[str]:
         minute_cols = {
             row["name"] for row in self._conn.execute("PRAGMA table_info(minute)")
         }
-        for col, decl in (
-            ("cpu_busy_pct", "REAL"),
-            ("gpu_smi_w", "REAL"),
-            ("screen_on_s", "REAL"),
-            ("app", "TEXT"),
-        ):
-            if col not in minute_cols:
-                self._conn.execute(f"ALTER TABLE minute ADD COLUMN {col} {decl}")
         daily_cols = {
             row["name"] for row in self._conn.execute("PRAGMA table_info(daily)")
         }
-        if "standby_kwh" not in daily_cols:
-            self._conn.execute(
-                "ALTER TABLE daily ADD COLUMN standby_kwh REAL NOT NULL DEFAULT 0"
+        missing = [
+            col
+            for col, _ in (
+                ("cpu_busy_pct", "REAL"),
+                ("gpu_smi_w", "REAL"),
+                ("screen_on_s", "REAL"),
+                ("app", "TEXT"),
             )
+            if col not in minute_cols
+        ]
+        if "standby_kwh" not in daily_cols:
+            missing.append("daily.standby_kwh")
+        return missing
+
+    def snapshot(self, label: str) -> Path | None:
+        """Copy the whole database (WAL included) to backups/."""
+        if not self.path.exists():
+            return None
+        folder = self.path.parent / "backups"
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"telemetry-{label}-{datetime.now():%Y%m%d-%H%M%S}.db"
+        try:
+            with self._lock:
+                dst = sqlite3.connect(str(target))
+                try:
+                    self._conn.backup(dst)
+                finally:
+                    dst.close()
+            self._prune_backups()
+            return target
+        except (OSError, sqlite3.Error):
+            return None
+
+    def _daily_snapshot(self) -> None:
+        folder = self.path.parent / "backups"
+        stamp = datetime.now().strftime("%Y%m%d")
+        if folder.exists() and any(f.name.startswith(f"telemetry-daily-{stamp}") for f in folder.iterdir()):
+            return
+        self.snapshot("daily")
+
+    def _prune_backups(self, keep: int = 12) -> None:
+        folder = self.path.parent / "backups"
+        if not folder.exists():
+            return
+        files = sorted(
+            (f for f in folder.iterdir() if f.name.startswith("telemetry-")),
+            key=lambda f: f.stat().st_mtime,
+            reverse=True,
+        )
+        for old in files[keep:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
+    def _migrate(self) -> None:
+        """Add columns introduced after a database was first created."""
+        for change in self._pending_columns():
+            if change == "daily.standby_kwh":
+                self._conn.execute(
+                    "ALTER TABLE daily ADD COLUMN standby_kwh REAL NOT NULL DEFAULT 0"
+                )
+                continue
+            decl = "TEXT" if change == "app" else "REAL"
+            self._conn.execute(f"ALTER TABLE minute ADD COLUMN {change} {decl}")
 
     # ---------------------------------------------------------------- writes
     def upsert_minute(self, row: Minute) -> None:

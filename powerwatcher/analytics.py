@@ -1,11 +1,34 @@
 """Aggregations the UI needs that are cheaper to compute here than in SQL."""
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta
 
 from .config import Hardware
 from .storage import Day, Store, day_start_ts
 from .tariff import TariffEngine
+
+# Short-lived cache: the UI polls every 2s, but a 30-day scan of 43k minute
+# rows is far too heavy to redo that often. Anything older than a few seconds
+# is meaningless for a panel that shows today's numbers anyway.
+_CACHE: dict[tuple, tuple[float, object]] = {}
+
+
+def _ttl(key: tuple, ttl: float, produce):
+    now = time.monotonic()
+    hit = _CACHE.get(key)
+    if hit is not None and now - hit[0] < ttl:
+        return hit[1]
+    value = produce()
+    if len(_CACHE) > 256:  # keep the dict from growing without bound
+        _CACHE.clear()
+    _CACHE[key] = (now, value)
+    return value
+
+
+def clear_cache() -> None:
+    """Call after any change that rewrites stored data (e.g. re-modelling)."""
+    _CACHE.clear()
 
 # Friendly labels for the executables that dominate most people's day.
 APP_LABELS = {
@@ -42,6 +65,16 @@ def app_ranking(
     store: Store, engine: TariffEngine, day: str, top: int = 5
 ) -> list[tuple[str, float, float]]:
     """(label, kWh, cost) per foreground app for a day, biggest first."""
+    return _ttl(
+        ("app", id(store), day, top),
+        10.0,
+        lambda: _app_ranking_uncached(store, engine, day, top),
+    )
+
+
+def _app_ranking_uncached(
+    store: Store, engine: TariffEngine, day: str, top: int
+) -> list[tuple[str, float, float]]:
     rows = store.day_minutes(day)
     kwh_by: dict[str | None, float] = {}
     cost_by: dict[str | None, float] = {}
@@ -66,6 +99,12 @@ def app_ranking(
 
 def idle_summary(store: Store, day: str) -> dict[str, float]:
     """Idle ("on but nobody at the keys") numbers for the insight text."""
+    return _ttl(
+        ("idle", id(store), day), 10.0, lambda: _idle_summary_uncached(store, day)
+    )
+
+
+def _idle_summary_uncached(store: Store, day: str) -> dict[str, float]:
     rows = store.day_minutes(day)
     idle_s = 0.0
     idle_kwh = 0.0
@@ -89,6 +128,12 @@ def idle_summary(store: Store, day: str) -> dict[str, float]:
 
 def hourly_watts(store: Store, day: str) -> list[float | None]:
     """Average wall power for each hour of a day; None where there is no data."""
+    return _ttl(
+        ("hwatts", id(store), day), 8.0, lambda: _hourly_watts_uncached(store, day)
+    )
+
+
+def _hourly_watts_uncached(store: Store, day: str) -> list[float | None]:
     rows = store.day_minutes(day)
     sums = [0.0] * 24
     weights = [0.0] * 24
@@ -126,6 +171,16 @@ def period_split(
     store: Store, engine: TariffEngine, start_ts: int, end_ts: int
 ) -> dict[str, dict[str, float]]:
     """kWh and money per tariff window over a range."""
+    return _ttl(
+        ("split", id(store), start_ts, end_ts),
+        15.0,
+        lambda: _period_split_uncached(store, engine, start_ts, end_ts),
+    )
+
+
+def _period_split_uncached(
+    store: Store, engine: TariffEngine, start_ts: int, end_ts: int
+) -> dict[str, dict[str, float]]:
     buckets: dict[str, dict[str, float]] = {}
     for row in store.minutes(start_ts, end_ts):
         if row.kwh <= 0:

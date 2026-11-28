@@ -293,7 +293,10 @@ class SettingsPage(QWidget):
         self._stack.addWidget(sec)
 
         # ---------------- data
-        sec = FormSection("数据", f"记录保存在 {data_dir()}")
+        sec = FormSection(
+            "数据",
+            f"记录保存在 {data_dir()}\n每次启动自动备份到 backups/ 子目录，保留最近 12 份。",
+        )
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
