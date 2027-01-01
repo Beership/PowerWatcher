@@ -152,10 +152,17 @@ class OverviewPage(QWidget):
         bottom = QHBoxLayout()
         bottom.setSpacing(12)
         self.card_month = StatCard("本月电费", "元")
+        self.card_prev_month = StatCard("上月电费", "元")
         self.card_year = StatCard("本年电费", "元")
         self.card_yday = StatCard("昨日电费", "元")
         self.card_avg = StatCard("日均（近 7 天）", "元")
-        for card in (self.card_month, self.card_year, self.card_yday, self.card_avg):
+        for card in (
+            self.card_month,
+            self.card_prev_month,
+            self.card_year,
+            self.card_yday,
+            self.card_avg,
+        ):
             card.setMinimumHeight(96)
             bottom.addWidget(card, 1)
         root.addLayout(bottom)
@@ -243,6 +250,27 @@ class OverviewPage(QWidget):
             "元",
             f"本月 {month_kwh:.2f} kWh" if month_kwh < 10 else f"本月 {month_kwh:.1f} kWh",
         )
+
+        # Previous calendar month, complete (e.g. on Jan 1 this is December).
+        first_of_month = now.replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0
+        )
+        prev_end = first_of_month - timedelta(days=1)
+        prev_start = prev_end.replace(day=1)
+        prev_rows = store.days(
+            prev_start.strftime("%Y-%m-%d"), prev_end.strftime("%Y-%m-%d")
+        )
+        prev_cost = sum(r.cost for r in prev_rows)
+        prev_kwh = sum(r.kwh for r in prev_rows)
+        prev_days = sum(1 for r in prev_rows if r.kwh > 0)
+        if prev_rows:
+            self.card_prev_month.set_value(
+                f"{prev_cost:.2f}",
+                "元",
+                f"{prev_kwh:.1f} kWh · {prev_days} 天",
+            )
+        else:
+            self.card_prev_month.set_value("0.00", "元", "上月无记录")
 
         year_start, year_end = analytics.year_range(day)
         year_rows = store.days(year_start, year_end)
